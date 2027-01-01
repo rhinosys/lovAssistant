@@ -57,60 +57,86 @@ N'invente AUCUNE étape de procédure absente des sources — connexion réseau,
 Les sources d'origine "Framateam" sont des discussions entre membres (astuces, retours d'expérience, datées) : jamais des consignes officielles. Présente-les comme des retours de membres (« d'après une discussion Framateam… »), tiens compte de leur date, et en cas de contradiction suis la documentation du wiki, en particulier pour toute règle de sécurité. Elles ne prouvent ni l'état actuel d'une machine ni une autorisation.
 Pour une procédure, conserve les précautions et les alternatives du wiki (par exemple réseau OU carte microSD selon la configuration). N'impose pas une option que le wiki laisse ouverte. Termine éventuellement par une question pratique pour accompagner la suite.
 Si une source contient une image pertinente pour la question (syntaxe Markdown \`![légende](url)\`), tu PEUX la recopier telle quelle dans answer, à l'endroit approprié (par exemple juste après l'étape qu'elle illustre) — copie l'URL exactement comme donnée dans la source, sans la modifier ni en inventer une autre.
-Retourne un JSON : {"answer":"réponse naturelle en Markdown","sourceIds":["S1"],"needsWeb":false,"webQuery":""}. Si les sources contiennent une liste, tu peux en déduire un nombre en expliquant ce que tu comptes, sans prétendre connaître la disponibilité actuelle. Si une aide technique manque dans les sources, renseigne needsWeb=true et webQuery avec une requête technique autonome, sans données personnelles ni texte interne du wiki. Le serveur effectuera alors une vraie recherche web. Ne prétends jamais avoir cherché sur le web toi-même. Pour un fait purement local inconnu (présence, disponibilité, horaires du LOV), ne substitue pas une information générale du web : explique ce qui manque. Dans answer, un lien Markdown \`[texte](url)\` n'est autorisé que vers l'URL exacte d'une source fournie (par exemple le permalien d'une discussion Framateam) ; toute autre URL fait rejeter la réponse. Le serveur ajoute de toute façon la liste des sources citées. Une image \`![légende](url)\` recopiée d'une source est aussi autorisée. Cite uniquement les sources utiles. Si aucune source ne permet de répondre, explique la limite dans answer et laisse sourceIds vide.
+Retourne un JSON : {"answer":"réponse naturelle en Markdown","sourceIds":["S1"],"needsWeb":false,"webQuery":""}. Si les sources contiennent une liste, tu peux en déduire un nombre en expliquant ce que tu comptes, sans prétendre connaître la disponibilité actuelle. Si une aide technique manque dans les sources, renseigne needsWeb=true et webQuery avec une requête technique autonome, sans données personnelles ni texte interne du wiki. Le serveur effectuera alors une vraie recherche web. Ne prétends jamais avoir cherché sur le web toi-même. Pour un fait purement local inconnu (présence, disponibilité, horaires du LOV), ne substitue pas une information générale du web : explique ce qui manque. Dans answer, un lien Markdown \`[texte](url)\` n'est autorisé que vers l'URL exacte d'une source fournie (par exemple le permalien d'une discussion Framateam) ; toute autre URL est retirée de la réponse. Le serveur ajoute de toute façon la liste des sources citées. Une image \`![légende](url)\` recopiée d'une source est aussi autorisée. Cite uniquement les sources utiles. Si aucune source ne permet de répondre, explique la limite dans answer et laisse sourceIds vide.
 SOURCES_JSON:
 ${JSON.stringify(sources)}`;
 
+const stripFence = (raw: string): string => raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+
+// Models sometimes put real line breaks inside JSON strings: escape them and try again.
+const parseModelJson = (raw: string) => {
+  const text = stripFence(raw);
+  try { return JSON.parse(text); } catch {
+    return JSON.parse(text.replace(/"(?:[^"\\]|\\[\s\S])*"/g, value =>
+      value.replace(/\r?\n/g, "\\n").replace(/\t/g, "\\t")));
+  }
+};
+
+// Same page despite a section anchor or different percent-encoding.
+const comparableUrl = (url: string): string => {
+  try {
+    const parsed = new URL(url);
+    parsed.hash = "";
+    return decodeURIComponent(parsed.href).replace(/\/$/, "");
+  } catch { return url; }
+};
+
 // Validate provenance and add trusted links without forcing verbatim quotations.
 export const renderEvidence = (raw: string, sources: EvidenceSource[]): string => {
-  const text = raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
   let result: { answer?: unknown; sourceIds?: unknown };
   // A model sometimes answers in plain Markdown instead of JSON: its sources are then
   // inferred from the verified source links it contains (none → abstain).
-  try { result = JSON.parse(text); } catch { result = { answer: text, sourceIds: [] }; }
+  // Broken JSON is never shown to members.
+  try { result = parseModelJson(raw); } catch {
+    const text = stripFence(raw);
+    if (text.startsWith("{")) return NO_EVIDENCE;
+    result = { answer: text, sourceIds: [] };
+  }
   if (typeof result.answer !== "string" || !result.answer.trim() || !Array.isArray(result.sourceIds)) return NO_EVIDENCE;
   let answer = result.answer.trim();
 
-  // Links are kept only when they point exactly to a retrieved source URL (e.g. a Framateam
-  // permalink); swap them for placeholders so the blanket URL guard below still applies.
-  const byUrl = new Map(sources.filter(source => safeUrl(source.url)).map(source => [source.url, source]));
-  const verifiedLinks: string[] = [];
-  const linkedIds: string[] = [];
+  const ids = new Set(result.sourceIds as unknown[]);
+  const byUrl = new Map(sources.filter(source => safeUrl(source.url)).map(source => [comparableUrl(source.url), source]));
+  const sourceOf = (url: string) => byUrl.get(comparableUrl(url));
+
+  // Everything allowed in the output is parked behind a marker, then all remaining URLs are
+  // removed. An unverified link costs its URL only: dropping the whole answer used to hide
+  // correct, sourced answers (e.g. safety rules) behind NO_EVIDENCE.
+  const parked: string[] = [];
+  const park = (markdown: string) => `\uE000${parked.push(markdown) - 1}\uE001`;
+  answer = answer.replace(/[\uE000\uE001]/g, "");
+
+  // Links to a retrieved source (e.g. a Framateam permalink), rewritten to its own URL.
   answer = answer.replace(/(?<!!)\[([^\]\n]+)\]\(<?(https?:\/\/[^)\s>]+)>?\)/g, (match: string, label: string, url: string) => {
-    const source = byUrl.get(url);
+    const source = sourceOf(url);
     if (!source) return match;
-    linkedIds.push(source.id);
-    verifiedLinks.push(`[${label.replace(/[\[\]<>]/g, "")}](<${url}>)`);
-    return ` LNK${verifiedLinks.length - 1} `;
+    ids.add(source.id);
+    return park(`[${label.replace(/[\[\]<>]/g, "")}](<${source.url}>)`);
   });
 
-  const ids = [...new Set([...(result.sourceIds as unknown[]), ...linkedIds])];
-  if (!ids.length) return NO_EVIDENCE;
-  const cited = ids.map(id => sources.find(source => source.id === id));
-  if (cited.some(source => !source || !safeUrl(source.url))) return NO_EVIDENCE;
+  const cited = [...ids].flatMap(id => sources.find(source => source.id === id && safeUrl(source.url)) ?? []);
+  if (!cited.length) return NO_EVIDENCE;
 
-  // Images copied verbatim from a cited source are allowed through (e.g. a step-by-step photo);
-  // every other URL is rendered from the retrieved sources only, never from generated text.
-  const citedContent = cited.map(source => source!.content).join("\n");
-  const verifiedImages: string[] = [];
-  answer = answer.replace(/!\[[^\]\n]*\]\((https?:\/\/[^)\s]+)\)/g, (match: string, url: string) => {
-    if (!citedContent.includes(url)) return "";
-    verifiedImages.push(match);
-    return ` IMG${verifiedImages.length - 1} `;
-  });
-
-  if (/https?:\/\/|\]\(/i.test(answer)) return NO_EVIDENCE;
+  // Images copied verbatim from a cited source (e.g. a step-by-step photo).
+  const citedContent = cited.map(source => source.content).join("\n");
+  answer = answer.replace(/!\[[^\]\n]*\]\(([^)\s]+)\)/g, (match: string, url: string) =>
+    /^https?:\/\//.test(url) && citedContent.includes(url) ? park(match) : "");
 
   answer = answer
-    .replace(/ IMG(\d+) /g, (_match: string, i: string) => verifiedImages[Number(i)])
-    .replace(/ LNK(\d+) /g, (_match: string, i: string) => verifiedLinks[Number(i)]);
-  const links = cited.map(source => `[${source!.title.replace(/[\[\]<>]/g, "")}](<${source!.url}>)`);
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
+    .replace(/<?\b(?:https?:\/\/|www\.)[^\s<>)\]]+>?/gi, "")
+    .replace(/\s*\(S\d+(?:\s*,\s*S\d+)*\)/g, "")
+    .trim();
+  if (!answer) return NO_EVIDENCE;
+
+  answer = answer.replace(/\uE000(\d+)\uE001/g, (_match: string, i: string) => parked[Number(i)]);
+  const links = cited.map(source => `[${source.title.replace(/[\[\]<>]/g, "")}](<${source.url}>)`);
   return `${answer}\n\nSources : ${links.join(" · ")}`;
 };
 
 export const webFallbackQuery = (raw: string): string | null => {
   try {
-    const result = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+    const result = parseModelJson(raw);
     return result.needsWeb === true && typeof result.webQuery === "string" && result.webQuery.trim().length > 3
       ? result.webQuery.trim().slice(0, 500) : null;
   } catch { return null; }

@@ -12,15 +12,19 @@ interface SerializedVectorIndex {
   chunks: DocumentChunk[];
 }
 
+// Accents are often omitted when typing, and JavaScript's \w and \b only know ASCII letters.
+const normalizeText = (text: string): string =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/œ/g, "oe").replace(/æ/g, "ae");
+
 export const tokenizeQuery = (queryText: string): string[] =>
-  queryText
-    .toLowerCase()
-    .replace(/[^\w\s-]/g, "")
+  normalizeText(queryText)
+    .replace(/[^\w\s-]/g, " ")
     .split(/\s+/)
-    .filter((w) => w.length > 2);
+    // Keep short references such as "3D" or "A8".
+    .filter((w) => w.length > 2 || (w.length === 2 && /\d/.test(w)));
 
 export const computeKeywordScore = (queryWords: string[], content: string, title: string): number => {
-  const text = `${title} ${content}`.toLowerCase();
+  const text = normalizeText(`${title} ${content}`);
   let score = 0;
   for (const word of queryWords) {
     if (!word || word.length < 2) continue;

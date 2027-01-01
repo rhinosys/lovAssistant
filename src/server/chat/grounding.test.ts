@@ -13,9 +13,42 @@ describe("guided sourced answers", () => {
     expect(text.match(/https:\/\/example.org/g)).toHaveLength(1);
     expect(text).not.toContain("inventaire exhaustif");
   });
-  it("rejects fabricated source references and generated URLs", () => {
+  it("rejects an answer that cites only fabricated sources", () => {
     expect(renderEvidence(JSON.stringify({ answer: "Une procédure", sourceIds: ["S99"] }), sources)).toBe(NO_EVIDENCE);
-    expect(renderEvidence(JSON.stringify({ answer: "Voir https://invented.example", sourceIds: ["S1"] }), sources)).toBe(NO_EVIDENCE);
+  });
+  it("ignores a fabricated source id when a real source is also cited", () => {
+    const text = renderEvidence(JSON.stringify({ answer: "Ouvre Bambu Studio.", sourceIds: ["S1", "S99"] }), sources);
+    expect(text).toContain("Ouvre Bambu Studio.");
+    expect(text).not.toContain("S99");
+  });
+  it("removes generated URLs but keeps the sourced answer", () => {
+    const bare = renderEvidence(JSON.stringify({ answer: "Ouvre Bambu Studio. Voir https://invented.example et www.invented.example", sourceIds: ["S1"] }), sources);
+    expect(bare).toContain("Ouvre Bambu Studio.");
+    expect(bare).not.toContain("invented.example");
+    const labelled = renderEvidence(JSON.stringify({ answer: "Prends un modèle sur [Printables](https://invented.example/fr \"titre\").", sourceIds: ["S1"] }), sources);
+    expect(labelled).toContain("Prends un modèle sur Printables.");
+    expect(labelled).not.toContain("invented.example");
+    expect(renderEvidence(JSON.stringify({ answer: "https://invented.example", sourceIds: ["S1"] }), sources)).toBe(NO_EVIDENCE);
+  });
+  it("reads JSON containing real line breaks and never shows broken JSON", () => {
+    const text = renderEvidence('{"answer":"Étapes :\n\n1. Ouvre **Bambu Studio**.\n2. Importe.", "sourceIds":["S1"]}', sources);
+    expect(text).toContain("Étapes :\n\n1. Ouvre **Bambu Studio**.");
+    expect(text).not.toContain('"answer"');
+    expect(renderEvidence('{"answer":"Voir [P1S](https://example.org/p1s)", "sourceIds":["S1"', sources)).toBe(NO_EVIDENCE);
+  });
+  it("removes relative and script links", () => {
+    const text = renderEvidence(JSON.stringify({ answer: "Clique [ici](javascript:alert(1)) ou [là](/admin).", sourceIds: ["S1"] }), sources);
+    expect(text.split("Sources :")[0]).not.toMatch(/\]\(|javascript:/);
+  });
+  it("answers the PVC question when the model links to a section of the source page", () => {
+    const url = "https://labovilleurbanne.fr/dokuwiki/equipement%3Adecoupe_laser%3Alaser_master_2_pro_s2";
+    const laser: EvidenceSource[] = [{ id: "S4", title: "Laser Master 2 Pro S2", url, origin: "DokuWiki", content: "PVC interdit : gaz toxiques." }];
+    const text = renderEvidence(JSON.stringify({ answer: `Non, le PVC est **interdit**.\n\nSource : [Sécurité](${url}#fonctionnalites_de_securite) (S4).`, sourceIds: ["S4"] }), laser);
+    expect(text).toContain("Non, le PVC est **interdit**.");
+    expect(text).toContain(`[Sécurité](<${url}>)`);
+    expect(text).not.toContain("(S4)");
+    const decoded = renderEvidence(JSON.stringify({ answer: `Non ([page](${decodeURIComponent(url)})).`, sourceIds: ["S4"] }), laser);
+    expect(decoded).toContain(`[page](<${url}>)`);
   });
   it("keeps an image copied verbatim from a cited source, but drops an invented one", () => {
     const withImage: EvidenceSource[] = [{ id: "S1", title: "Laser Master 2 Pro S2", url: "https://example.org/laser", origin: "DokuWiki", content: "Allumer la barre d'alimentation.\n![Barre d'alimentation](https://labovilleurbanne.fr/dokuwiki/lib/exe/fetch.php?media=equipement:decoupe_laser:multiprise.jpg)" }];
@@ -40,10 +73,14 @@ describe("guided sourced answers", () => {
     const json = renderEvidence(JSON.stringify({ answer: "Voir [ce fil](https://framateam.org/labolov/pl/abc).", sourceIds: ["S20"] }), threads);
     expect(json).toContain("[ce fil](<https://framateam.org/labolov/pl/abc>)");
   });
-  it("still rejects any link to a URL that is not a source", () => {
+  it("never renders a link to a URL that is not a source", () => {
     const threads: EvidenceSource[] = [{ id: "S1", title: "Fil", url: "https://framateam.org/labolov/pl/abc", origin: "Framateam", content: "x" }];
-    expect(renderEvidence("Voir [fil](https://framateam.org/labolov/pl/abc) et [ici](https://evil.example)", threads)).toBe(NO_EVIDENCE);
-    expect(renderEvidence(JSON.stringify({ answer: "Voir [fil](https://framateam.org/labolov/pl/abc-forged)", sourceIds: ["S1"] }), threads)).toBe(NO_EVIDENCE);
+    const mixed = renderEvidence("Voir [fil](https://framateam.org/labolov/pl/abc) et [ici](https://evil.example)", threads);
+    expect(mixed).toContain("[fil](<https://framateam.org/labolov/pl/abc>) et ici");
+    expect(mixed).not.toContain("evil.example");
+    const forged = renderEvidence(JSON.stringify({ answer: "Voir [fil](https://framateam.org/labolov/pl/abc-forged)", sourceIds: ["S1"] }), threads);
+    expect(forged).not.toContain("forged");
+    expect(renderEvidence("Voir [ici](https://evil.example)", threads)).toBe(NO_EVIDENCE);
     expect(renderEvidence("Réponse sans aucune source vérifiée.", threads)).toBe(NO_EVIDENCE);
   });
   it("abstains on empty or malformed output", () => {

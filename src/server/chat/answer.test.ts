@@ -40,6 +40,7 @@ describe("answerQuestion", () => {
     const result = await answerQuestion({ question: "Laser ?", userHistory: [{ role: "user", content: "Laser ?" }] });
 
     expect(calls).toHaveLength(2);
+    expect(calls.every(call => call.json)).toBe(true);
     expect(result.text).toContain("Allume l'extraction.");
     expect(result.text).toContain("Sources : [Laser K40](<https://example.org/k40>)");
     expect(result.totalTokens).toBe(20);

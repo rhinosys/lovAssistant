@@ -115,6 +115,7 @@ export class OllamaProvider implements ChatModelProvider {
             content: m.content,
           })),
           stream: true,
+          ...(options.json ? { format: "json" } : {}),
           options: {
             temperature: options.temperature ?? 0.7,
           },

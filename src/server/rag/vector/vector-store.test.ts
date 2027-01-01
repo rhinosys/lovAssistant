@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { LocalVectorStore } from "./vector-store";
+import { LocalVectorStore, computeKeywordScore, tokenizeQuery } from "./vector-store";
 import { computeCosineSimilarity } from "./embeddings";
 import { DocumentChunk } from "../domain/types";
 
@@ -58,5 +58,14 @@ describe("Vector Store & Cosine Similarity", () => {
     const keywordMatches = await store.search([], "prusa alcool", { topK: 1 });
     expect(keywordMatches).toHaveLength(1);
     expect(keywordMatches[0].chunk.documentId).toBe("prusa");
+  });
+
+  it("matches French words with or without accents and after an apostrophe", () => {
+    expect(tokenizeQuery("Quelle est la sécurité à l'atelier ?")).toEqual(expect.arrayContaining(["securite", "atelier"]));
+    expect(tokenizeQuery("l’imprimante 3D")).toEqual(["imprimante", "3d"]);
+    for (const query of ["sécurité", "securite", "SÉCURITÉ", "se\u0301curite\u0301"]) {
+      expect(computeKeywordScore(tokenizeQuery(query), "Consignes de sécurité du laser", "")).toBeGreaterThanOrEqual(1);
+    }
+    expect(computeKeywordScore(tokenizeQuery("sécurité"), "Couture", "")).toBe(0);
   });
 });

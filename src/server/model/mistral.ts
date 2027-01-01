@@ -229,6 +229,7 @@ export class MistralProvider implements ChatModelProvider {
           })),
           stream: true,
           temperature: options.temperature,
+          ...(options.json ? { response_format: { type: "json_object" } } : {}),
         }),
         signal: options.abortSignal,
       });

@@ -3,8 +3,8 @@ import "./globals.css";
 import "@assistant-ui/react/styles/index.css";
 
 export const metadata: Metadata = {
-  title: "Fablab AI Assistant",
-  description: "Assistant IA auto-hébergé pour le fablab",
+  title: "Assistant du LOV",
+  description: "Posez vos questions sur les machines et la sécurité du fablab",
 };
 
 export default function RootLayout({

@@ -13,6 +13,8 @@ export interface ChatOptions {
   messages: ChatMessage[];
   model?: string;
   temperature?: number;
+  // Ask the provider to guarantee syntactically valid JSON.
+  json?: boolean;
   abortSignal?: AbortSignal;
 }
 
